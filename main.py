@@ -1,48 +1,59 @@
-"""Hand the entry picture to the grader's output folder.
+"""Deliver the sleepy-owl-barista picture to the grader.
 
-The PNG beside this script is the entry. Before copying, the script
-checks the file really is a complete PNG inside the contest limits,
-then writes the same bytes to the output directory, so both grader
-runs produce an identical file.
+The entry is the PNG beside this script: a tiny sleepy owl barista
+pouring steamed milk into a mug to reveal a crooked latte-art heart.
+The script checks the file is a whole 1024x1024 PNG inside the size
+limit, then copies it byte for byte into the output folder, so both
+grader runs produce the identical image.
 """
 
-from os import environ
+import os
+import sys
 from pathlib import Path
-from sys import stderr
 
-HERE = Path(__file__).absolute().parent
-PICTURE = HERE / "entry.png"
-LIMIT_BYTES = 1_048_576
-LIMIT_EDGE = 1024
+ROOT = Path(__file__).resolve().parent
+IMAGE = ROOT / "entry.png"
+BYTE_LIMIT = 1_048_576
+SIDE = 1024
+SIGNATURE = b"\x89PNG\r\n\x1a\n"
+TRAILER = b"IEND\xaeB`\x82"
 
 
-def reject(message):
-    print(message, file=stderr)
+def complain(message):
+    print("entry.png:", message, file=sys.stderr)
     return 1
 
 
+def validate(blob):
+    if blob[:8] != SIGNATURE:
+        return "does not start with the PNG signature"
+    if blob[12:16] != b"IHDR":
+        return "first chunk is not IHDR"
+    wide = int.from_bytes(blob[16:20], "big")
+    tall = int.from_bytes(blob[20:24], "big")
+    if wide != SIDE or tall != SIDE:
+        return f"measures {wide}x{tall}, not {SIDE}x{SIDE}"
+    if blob[-8:] != TRAILER:
+        return "does not end with the IEND chunk"
+    if len(blob) > BYTE_LIMIT:
+        return f"weighs {len(blob)} bytes, limit is {BYTE_LIMIT}"
+    return None
+
+
 def main():
-    data = PICTURE.read_bytes()
-    if data[:8] != b"\x89PNG\r\n\x1a\n":
-        return reject("entry.png: not a PNG")
-    if data[12:16] != b"IHDR":
-        return reject("entry.png: header chunk missing")
-    width = int.from_bytes(data[16:20], "big")
-    height = int.from_bytes(data[20:24], "big")
-    if width == 0 or height == 0:
-        return reject("entry.png: empty picture")
-    if not data.endswith(b"IEND\xaeB`\x82"):
-        return reject("entry.png: file is cut short")
-    if len(data) > LIMIT_BYTES or width > LIMIT_EDGE or height > LIMIT_EDGE:
-        return reject(f"entry.png: {len(data)} bytes at {width}x{height} is over the limit")
-    out_dir = Path(environ.get("MAKEFUN_OUTPUT_DIR", "/output"))
-    out_dir.mkdir(parents=True, exist_ok=True)
-    target = out_dir / "entry.png"
-    target.write_bytes(data)
-    if target.read_bytes() != data:
-        return reject("entry.png: the copy does not match")
-    print(f"wrote {target} ({len(data)} bytes, {width}x{height})")
+    blob = IMAGE.read_bytes()
+    error = validate(blob)
+    if error:
+        return complain(error)
+    destination = Path(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output"))
+    destination.mkdir(parents=True, exist_ok=True)
+    written = destination / "entry.png"
+    written.write_bytes(blob)
+    if written.read_bytes() != blob:
+        return complain("copy on disk does not match the source")
+    print(f"crooked heart served: wrote {written} ({len(blob)} bytes, {SIDE}x{SIDE})")
     return 0
 
 
-raise SystemExit(main())
+if __name__ == "__main__":
+    raise SystemExit(main())
